@@ -1,15 +1,24 @@
-import { useState, useCallback } from "react";
-import { Upload, File, X, CheckCircle } from "lucide-react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { Upload, File, X, CheckCircle, AlertCircle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { useToast } from "@/hooks/use-toast";
+import { api, type UploadResponse, type JobStatus } from "@/utils/api";
+import { useQuery } from "@tanstack/react-query";
 
 interface UploadedFile {
   id: string;
   name: string;
   size: number;
   progress: number;
-  status: "uploading" | "complete" | "error";
+  status: "uploading" | "processing" | "complete" | "error";
+  jobId?: string;
+  error?: string;
+}
+
+interface FileUploadCardProps {
+  onJobComplete?: (jobId: string) => void;
 }
 
 const formatFileSize = (bytes: number) => {
@@ -18,11 +27,76 @@ const formatFileSize = (bytes: number) => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-const FileUploadCard = () => {
+const FileUploadCard = ({ onJobComplete }: FileUploadCardProps) => {
   const [isDragging, setIsDragging] = useState(false);
   const [files, setFiles] = useState<UploadedFile[]>([]);
+  const { toast } = useToast();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const simulateUpload = (file: File) => {
+  // Poll job status for files that are processing
+  const activeJobIds = files
+    .filter(f => f.jobId && (f.status === "uploading" || f.status === "processing"))
+    .map(f => f.jobId!);
+
+  // Use a single query with multiple job IDs or handle individually
+  // For simplicity, we'll use useEffect to poll manually
+  useEffect(() => {
+    if (activeJobIds.length === 0) return;
+
+    const pollInterval = setInterval(async () => {
+      for (const jobId of activeJobIds) {
+        try {
+          const status = await api.getJobStatus(jobId);
+          
+          // Check if job completed before updating state
+          let shouldNotifyParent = false;
+          
+          setFiles(prev => {
+            const file = prev.find(f => f.jobId === jobId);
+            const wasComplete = file?.status === 'complete';
+            const isNowComplete = status.status === 'completed';
+            
+            // Only notify if transitioning to completed
+            if (isNowComplete && !wasComplete && onJobComplete) {
+              shouldNotifyParent = true;
+            }
+            
+            return prev.map(f => {
+              if (f.jobId === jobId) {
+                const newStatus = status.status === 'completed' ? 'complete' : 
+                                 status.status === 'failed' ? 'error' : 
+                                 status.status === 'processing' ? 'processing' : 'uploading';
+                
+                return {
+                  ...f,
+                  status: newStatus,
+                  progress: status.status === 'completed' ? 100 : 
+                           status.status === 'processing' ? 50 : f.progress,
+                  error: status.error,
+                };
+              }
+              return f;
+            });
+          });
+          
+          // Notify parent after state update (outside of setState)
+          if (shouldNotifyParent && onJobComplete) {
+            setTimeout(() => {
+              onJobComplete(jobId);
+            }, 0);
+          }
+        } catch (error) {
+          console.error(`Error polling job ${jobId}:`, error);
+        }
+      }
+    }, 2000);
+
+    return () => clearInterval(pollInterval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeJobIds.join(',')]);
+
+  const handleFileUpload = useCallback(async (file: File) => {
+    console.log("📤 Starting file upload:", file.name);
     const uploadedFile: UploadedFile = {
       id: Math.random().toString(36).substring(7),
       name: file.name,
@@ -33,29 +107,47 @@ const FileUploadCard = () => {
 
     setFiles((prev) => [...prev, uploadedFile]);
 
-    // Simulate upload progress
-    const interval = setInterval(() => {
+    try {
+      console.log("📡 Calling API to upload file...");
+      // Upload file
+      const response: UploadResponse = await api.uploadFile(file);
+      console.log("✅ Upload response received:", response);
+      
+      // Update file with job_id
       setFiles((prev) =>
-        prev.map((f) => {
-          if (f.id === uploadedFile.id) {
-            const newProgress = Math.min(f.progress + Math.random() * 30, 100);
-            return {
-              ...f,
-              progress: newProgress,
-              status: newProgress >= 100 ? "complete" : "uploading",
-            };
-          }
-          return f;
-        })
+        prev.map((f) =>
+          f.id === uploadedFile.id
+            ? { ...f, jobId: response.job_id, status: "processing", progress: 30 }
+            : f
+        )
       );
-    }, 200);
 
-    setTimeout(() => clearInterval(interval), 2000);
-  };
+      toast({
+        title: "File uploaded",
+        description: "Processing started. This may take a few moments.",
+      });
+    } catch (error) {
+      console.error("❌ Upload error:", error);
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === uploadedFile.id
+            ? { ...f, status: "error", error: (error as Error).message }
+            : f
+        )
+      );
+
+      toast({
+        title: "Upload failed",
+        description: (error as Error).message,
+        variant: "destructive",
+      });
+    }
+  }, [toast]);
 
   const handleFiles = useCallback((fileList: FileList) => {
-    Array.from(fileList).forEach(simulateUpload);
-  }, []);
+    console.log("📁 Files selected:", fileList.length);
+    Array.from(fileList).forEach(handleFileUpload);
+  }, [handleFileUpload]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -78,11 +170,31 @@ const FileUploadCard = () => {
     [handleFiles]
   );
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      handleFiles(e.target.files);
+  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    console.log("🖱️ File input changed event fired");
+    console.log("📋 Event:", e);
+    console.log("📋 Event target:", e.target);
+    console.log("📋 Files:", e.target.files);
+    console.log("📋 Files length:", e.target.files?.length);
+    
+    const fileList = e.target.files;
+    if (fileList && fileList.length > 0) {
+      console.log("📂 Processing", fileList.length, "file(s)");
+      const fileArray = Array.from(fileList);
+      console.log("📂 File names:", fileArray.map(f => f.name));
+      console.log("📂 File sizes:", fileArray.map(f => f.size));
+      
+      // Call handleFiles
+      handleFiles(fileList);
+      
+      // Reset input so same file can be selected again
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    } else {
+      console.log("⚠️ No files in input - fileList is empty or null");
     }
-  };
+  }, [handleFiles]);
 
   const removeFile = (id: string) => {
     setFiles((prev) => prev.filter((f) => f.id !== id));
@@ -102,8 +214,12 @@ const FileUploadCard = () => {
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
+          onClick={() => {
+            console.log("🖱️ Drop zone clicked");
+            fileInputRef.current?.click();
+          }}
           className={`
-            relative border-2 border-dashed rounded-xl p-8 text-center transition-all duration-200
+            relative border-2 border-dashed rounded-xl p-8 text-center transition-all duration-200 cursor-pointer
             ${isDragging 
               ? "border-primary bg-primary/5 shadow-glow" 
               : "border-border hover:border-primary/50 hover:bg-secondary/30"
@@ -111,10 +227,13 @@ const FileUploadCard = () => {
           `}
         >
           <input
+            ref={fileInputRef}
+            id="file-input"
             type="file"
             multiple
+            accept=".pdf,.docx,.md,.png,.jpg,.jpeg"
             onChange={handleInputChange}
-            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            className="hidden"
           />
           <div className="space-y-3">
             <div className="w-12 h-12 mx-auto rounded-full bg-primary/10 flex items-center justify-center">
@@ -128,12 +247,20 @@ const FileUploadCard = () => {
                 or click to browse
               </p>
             </div>
-            <Button variant="outline" size="sm" className="pointer-events-none">
+            <Button 
+              variant="outline" 
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                console.log("🔘 Select Files button clicked");
+                fileInputRef.current?.click();
+              }}
+            >
               Select Files
             </Button>
           </div>
         </div>
-
+        
         {/* File List */}
         {files.length > 0 && (
           <div className="space-y-2">
@@ -154,13 +281,23 @@ const FileUploadCard = () => {
                       {formatFileSize(file.size)}
                     </span>
                   </div>
-                  {file.status === "uploading" && (
+                  
+                  {/* Status indicators */}
+                  {(file.status === "uploading" || file.status === "processing") && (
                     <Progress value={file.progress} className="h-1.5" />
                   )}
+                  
                   {file.status === "complete" && (
                     <div className="flex items-center gap-1 text-accent">
                       <CheckCircle className="h-3 w-3" />
                       <span className="text-xs font-medium">Complete</span>
+                    </div>
+                  )}
+                  
+                  {file.status === "error" && (
+                    <div className="flex items-center gap-1 text-destructive">
+                      <AlertCircle className="h-3 w-3" />
+                      <span className="text-xs font-medium">{file.error || "Error"}</span>
                     </div>
                   )}
                 </div>

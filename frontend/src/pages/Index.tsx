@@ -5,39 +5,32 @@ import FileUploadCard from "@/components/FileUploadCard";
 import ChatSidebar, { ChatToggleButton } from "@/components/ChatSidebar";
 
 const Index = () => {
-  const [isLoading, setIsLoading] = useState(true);
   const [isChatOpen, setIsChatOpen] = useState(false);
-
-  // Simulate initial loading
-  useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 2500);
-    return () => clearTimeout(timer);
-  }, []);
+  const [currentJobId, setCurrentJobId] = useState<string | undefined>();
 
   return (
     <div className="min-h-screen bg-background">
       <Header />
       
       <div className="flex">
-        {/* Main Content */}
         <main className="flex-1 p-4 md:p-6 lg:p-8">
           <div className="max-w-4xl mx-auto space-y-6">
-            {/* Product Summary */}
-            <ProductSummaryCard isLoading={isLoading} />
+            {/* Pass jobId to ProductSummaryCard */}
+            <ProductSummaryCard jobId={currentJobId} />
             
-            {/* File Upload */}
-            <FileUploadCard />
+            {/* FileUploadCard - needs to notify when job completes */}
+            <FileUploadCard onJobComplete={(jobId) => setCurrentJobId(jobId)} />
           </div>
         </main>
 
-        {/* Chat Sidebar - Always visible on desktop */}
+        {/* Pass jobId to ChatSidebar */}
         <ChatSidebar 
           isOpen={isChatOpen} 
-          onClose={() => setIsChatOpen(false)} 
+          onClose={() => setIsChatOpen(false)}
+          jobId={currentJobId}
         />
       </div>
 
-      {/* Mobile Chat Toggle */}
       <ChatToggleButton onClick={() => setIsChatOpen(true)} />
     </div>
   );

@@ -1,8 +1,11 @@
 import { FileText, Upload, MessageSquare, Search, CheckCircle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useQuery } from "@tanstack/react-query";
+import { api, type SummaryResponse } from "@/utils/api";
 
 interface ProductSummaryCardProps {
   isLoading?: boolean;
+  jobId?: string; // Pass the job_id to fetch summary
 }
 
 const SkeletonLine = ({ width = "100%" }: { width?: string }) => (
@@ -21,40 +24,80 @@ const SkeletonBlock = () => (
   </div>
 );
 
-const ProductSummaryCard = ({ isLoading = false }: ProductSummaryCardProps) => {
+const ProductSummaryCard = ({ isLoading: externalLoading, jobId }: ProductSummaryCardProps) => {
+  // Fetch summary if jobId is provided
+  const { data: summary, isLoading: isSummaryLoading, error } = useQuery({
+    queryKey: ['summary', jobId],
+    queryFn: () => api.getSummary(jobId!),
+    enabled: !!jobId,
+    refetchInterval: (query) => {
+      // Keep polling if summary is not ready yet
+      const data = query.state.data as SummaryResponse | undefined;
+      return data ? false : 5000; // Poll every 5 seconds until summary is ready
+    },
+  });
+
+  // Only show loading if we have a jobId and are actually loading, or if externalLoading is explicitly true
+  const isLoading = (externalLoading === true) || (!!jobId && isSummaryLoading);
+
   return (
     <Card className="shadow-medium border-border/50 animate-fade-in">
       <CardHeader className="pb-4">
         <div className="flex items-center justify-between">
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <FileText className="h-5 w-5 text-primary" />
-            Product Summary
+            {summary?.title || "Product Summary"}
           </CardTitle>
-          {!isLoading && (
+          {summary && (
             <span className="text-xs bg-accent/20 text-accent px-2.5 py-1 rounded-full font-medium">
-              Analysis Complete
+              Confidence: {Math.round(summary.confidence * 100)}%
             </span>
           )}
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        {/* About */}
+        {/* About Section - Show summary if available */}
         <div>
           <h3 className="text-sm font-medium text-foreground mb-2">About</h3>
           {isLoading ? (
             <SkeletonBlock />
+          ) : summary ? (
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              {summary.summary}
+            </p>
           ) : (
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Know Your Product is an AI-powered tool that helps teams quickly understand, explore, and ask questions about a product using their existing documents and designs.
+              Upload a document to generate a product summary.
             </p>
           )}
         </div>
+
+        {/* Tags Section */}
+        {summary?.tags && summary.tags.length > 0 && (
+          <div>
+            <h3 className="text-sm font-medium text-foreground mb-2">Tags</h3>
+            <div className="flex flex-wrap gap-2">
+              {summary.tags.map((tag, index) => (
+                <span
+                  key={index}
+                  className="text-xs bg-secondary px-2 py-1 rounded-full text-muted-foreground"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* How It Works */}
         <div>
           <h3 className="text-sm font-medium text-foreground mb-2">How It Works</h3>
           {isLoading ? (
             <SkeletonBlock />
+          ) : summary ? (
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              {summary.summary}
+            </p>
           ) : (
             <p className="text-sm text-muted-foreground leading-relaxed">
               Users can upload product-related materials such as PRDs, design files, screenshots, or Figma exports. The system processes these files by extracting relevant text and visual information, organizing it into a searchable knowledge base, and generating a concise, structured product summary.
@@ -131,7 +174,9 @@ const ProductSummaryCard = ({ isLoading = false }: ProductSummaryCardProps) => {
         <div className="flex items-start gap-3 p-4 bg-accent/10 rounded-lg border border-accent/20">
           <CheckCircle className="h-5 w-5 text-accent flex-shrink-0 mt-0.5" />
           <div>
-            <h4 className="text-sm font-medium text-foreground mb-1">Confidence: High</h4>
+            <h4 className="text-sm font-medium text-foreground mb-1">
+              Confidence: {summary ? `${Math.round(summary.confidence * 100)}%` : 'High'}
+            </h4>
             {isLoading ? (
               <SkeletonLine width="90%" />
             ) : (

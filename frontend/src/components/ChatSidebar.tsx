@@ -1,34 +1,40 @@
 import { useState } from "react";
-import { Send, Bot, User, MessageSquare, X } from "lucide-react";
+import { Send, Bot, User, MessageSquare, X, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { api, type ChatResponse } from "@/utils/api";
+import { useToast } from "@/hooks/use-toast";
 
 interface Message {
   id: string;
   content: string;
   sender: "user" | "bot";
   timestamp: Date;
+  isLoading?: boolean;
 }
 
 interface ChatSidebarProps {
   isOpen: boolean;
   onClose: () => void;
+  jobId?: string; // Pass the current job_id
 }
 
-const ChatSidebar = ({ isOpen, onClose }: ChatSidebarProps) => {
+const ChatSidebar = ({ isOpen, onClose, jobId }: ChatSidebarProps) => {
   const [messages, setMessages] = useState<Message[]>([
     {
       id: "1",
-      content: "Hello! I'm your product analysis assistant. How can I help you today?",
+      content: "Hello! I'm your product analysis assistant. Upload a document to get started, or ask me anything!",
       sender: "bot",
       timestamp: new Date(),
     },
   ]);
   const [input, setInput] = useState("");
+  const [isSending, setIsSending] = useState(false);
+  const { toast } = useToast();
 
-  const sendMessage = () => {
-    if (!input.trim()) return;
+  const sendMessage = async () => {
+    if (!input.trim() || isSending) return;
 
     const userMessage: Message = {
       id: Math.random().toString(36).substring(7),
@@ -38,18 +44,59 @@ const ChatSidebar = ({ isOpen, onClose }: ChatSidebarProps) => {
     };
 
     setMessages((prev) => [...prev, userMessage]);
+    const userInput = input;
     setInput("");
+    setIsSending(true);
 
-    // Simulate bot response
-    setTimeout(() => {
-      const botMessage: Message = {
-        id: Math.random().toString(36).substring(7),
-        content: "I'm analyzing your request. Based on the uploaded data, I can provide insights about product performance, market positioning, and competitive analysis. What specific aspect would you like to explore?",
-        sender: "bot",
-        timestamp: new Date(),
-      };
-      setMessages((prev) => [...prev, botMessage]);
-    }, 1000);
+    // Add loading message
+    const loadingMessageId = Math.random().toString(36).substring(7);
+    const loadingMessage: Message = {
+      id: loadingMessageId,
+      content: "",
+      sender: "bot",
+      timestamp: new Date(),
+      isLoading: true,
+    };
+    setMessages((prev) => [...prev, loadingMessage]);
+
+    try {
+      // Call backend API
+      const response: ChatResponse = await api.sendChatMessage(userInput, jobId);
+
+      // Replace loading message with actual response
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === loadingMessageId
+            ? {
+                ...msg,
+                content: response.reply,
+                isLoading: false,
+              }
+            : msg
+        )
+      );
+    } catch (error) {
+      // Replace loading message with error
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === loadingMessageId
+            ? {
+                ...msg,
+                content: "Sorry, I encountered an error. Please try again.",
+                isLoading: false,
+              }
+            : msg
+        )
+      );
+
+      toast({
+        title: "Chat error",
+        description: (error as Error).message,
+        variant: "destructive",
+      });
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
@@ -134,7 +181,14 @@ const ChatSidebar = ({ isOpen, onClose }: ChatSidebarProps) => {
                     }
                   `}
                 >
-                  {message.content}
+                  {message.isLoading ? (
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span className="text-xs text-muted-foreground">Thinking...</span>
+                    </div>
+                  ) : (
+                    message.content
+                  )}
                 </div>
               </div>
             ))}
@@ -150,10 +204,11 @@ const ChatSidebar = ({ isOpen, onClose }: ChatSidebarProps) => {
               onKeyDown={handleKeyPress}
               placeholder="Ask about your product..."
               className="flex-1 bg-secondary/50 border-0 focus-visible:ring-1 focus-visible:ring-primary"
+              disabled={isSending}
             />
             <Button 
               onClick={sendMessage}
-              disabled={!input.trim()}
+              disabled={!input.trim() || isSending}
               className="gradient-primary shadow-glow hover:opacity-90 transition-opacity"
             >
               <Send className="h-4 w-4" />
